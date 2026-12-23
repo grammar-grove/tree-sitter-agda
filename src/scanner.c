@@ -39,7 +39,7 @@ typedef struct {
     bool cur_layout_confirmed;
 } Scanner;
 
-#define LAYOUT_CONFIRMED_FLAG (1 << 31)
+#define LAYOUT_CONFIRMED_FLAG (UINT32_C(1) << 31)
 
 static inline void advance(TSLexer *lexer) { lexer->advance(lexer, false); }
 
@@ -365,8 +365,9 @@ bool tree_sitter_agda_external_scanner_scan(void *payload, TSLexer *lexer,
             }
         }
 
-        // the above should have handled all lex states
-        assert(false);
+        // Invalid input can leave a layout pending where the parser accepts no VOPEN. Give up on this position: an assert
+        // here aborts the host process, and compiled out it would spin in this loop. ~keep
+        return false;
     }
 
     return false;

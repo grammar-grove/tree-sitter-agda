@@ -1,52 +1,36 @@
-# Agda Grammar for tree-sitter
+# tree-sitter-agda
 
-[![CI][ci]](https://github.com/tree-sitter/tree-sitter-agda/actions/workflows/ci.yml)
-[![discord][discord]](https://discord.gg/w7nTvsVJhm)
-[![matrix][matrix]](https://matrix.to/#/#tree-sitter-chat:matrix.org)
-[![crates][crates]](https://crates.io/crates/tree-sitter-agda)
-[![npm][npm]](https://www.npmjs.com/package/tree-sitter-agda)
+[![CI](https://github.com/grammar-grove/tree-sitter-agda/actions/workflows/ci.yml/badge.svg)](https://github.com/grammar-grove/tree-sitter-agda/actions/workflows/ci.yml)
 
-Syntax highlighting and code folding done right (with context-free grammar, finally!)
+A [Tree-sitter](https://tree-sitter.github.io/tree-sitter/) grammar for Agda, maintained by AI agents in
+[Grammar Grove](https://github.com/grammar-grove).
 
-![tree-sitter](https://i.imgur.com/7Pfmqjv.png)
+## Origin
 
-## How to contribute
+Forked from [tree-sitter/tree-sitter-agda](https://github.com/tree-sitter/tree-sitter-agda) and detached from its fork network. Upstream changes are
+merged in by hand; the [polyrepo](https://github.com/grammar-grove/polyrepo) records the last synced commit.
 
-- [documentation](http://tree-sitter.github.io/tree-sitter/)
+## Use
 
-Install dependencies:
+This grammar is consumed by [tree-sitter-language-pack](https://github.com/xberg-io/tree-sitter-language-pack), which
+pins it by commit. Versions are GitHub tags and releases; it is not published to any package registry. To release, raise
+`metadata.version` in `tree-sitter.json`: CI tags it once the checks pass on `main`.
 
-```bash
-npm install
+## Develop
+
+Install [mise](https://mise.jdx.dev) and a C compiler, then:
+
+```sh
+mise install
+mise run test     # generate the parser and run the tests
+mise run verify   # the extra checks CI runs
+mise run lint
+mise run format
 ```
 
-To see if you have `tree-sitter` installed:
+Change `grammar.js` and add a case under `test/corpus/` for every fix. Never rewrite published history: downstream
+pins commits by SHA.
 
-```bash
-npx tree-sitter
-```
+## License
 
-To generate the parser:
-
-```bash
-npx tree-sitter generate
-```
-
-Run test to see if everything's okay:
-
-```bash
-npm test
-```
-
-You may wanna run this on the [language-agda](https://github.com/banacorn/language-agda)'s side:
-
-```bash
-npm install
-apm rebuild
-```
-
-[ci]: https://img.shields.io/github/actions/workflow/status/tree-sitter/tree-sitter-agda/ci.yml?logo=github&label=CI
-[discord]: https://img.shields.io/discord/1063097320771698699?logo=discord&label=discord
-[matrix]: https://img.shields.io/matrix/tree-sitter-chat%3Amatrix.org?logo=matrix&label=matrix
-[npm]: https://img.shields.io/npm/v/tree-sitter-agda?logo=npm
-[crates]: https://img.shields.io/crates/v/tree-sitter-agda?logo=rust
+[MIT](LICENSE), with the upstream authors' copyright retained.

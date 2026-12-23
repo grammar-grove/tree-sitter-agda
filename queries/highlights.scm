@@ -77,5 +77,3 @@
   "{"
   "}"]
 @punctuation.bracket
-
-
