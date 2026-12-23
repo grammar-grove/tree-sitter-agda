@@ -29,12 +29,33 @@ Block comment
 {- this is a
     block comment -}
 {--}
+{---}
+{----}
+{-----}
 
 ---
 
 (source_file
     (comment)
     (pragma)
+    (comment)
+    (comment)
+    (comment)
+    (comment)
+    (comment)
+    (comment))
+
+==================
+Nested block comment
+==================
+
+{-{--}-}
+{-{-{---}-}-}
+{-}} {--} {-{- }-}-} { -}
+
+---
+
+(source_file
     (comment)
     (comment)
     (comment))

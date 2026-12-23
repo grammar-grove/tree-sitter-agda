@@ -1,301 +1,459 @@
-#include "tree_sitter/parser.h"
 #include <assert.h>
 #include <stdio.h>
 #include <string.h>
-
-#define MAX(a, b) ((a) > (b) ? (a) : (b))
-
-#define VEC_RESIZE(vec, _cap)                                                      \
-    do {                                                                           \
-        void *tmp = realloc((vec).data, (_cap) * sizeof((vec).data[0]));           \
-        assert(tmp != NULL);                                                       \
-        (vec).data = tmp;                                                          \
-        (vec).cap = (_cap);                                                        \
-    } while (0)
-
-#define VEC_GROW(vec, _cap)                                                        \
-    if ((vec).cap < (_cap)) {                                                      \
-        VEC_RESIZE((vec), (_cap));                                                 \
-    }
-
-#define VEC_PUSH(vec, el)                                                          \
-    do {                                                                           \
-        if ((vec).cap == (vec).len) {                                              \
-            VEC_RESIZE((vec), MAX(16, (vec).len * 2));                             \
-        }                                                                          \
-        (vec).data[(vec).len++] = (el);                                            \
-    } while (0)
-
-#define VEC_POP(vec) (vec).len--;
-
-#define VEC_NEW { .len = 0, .cap = 0, .data = NULL }
-
-#define VEC_BACK(vec) ((vec).data[(vec).len - 1])
-
-#define VEC_FREE(vec)                                                              \
-    {                                                                              \
-        if ((vec).data != NULL)                                                    \
-            free((vec).data);                                                      \
-    }
-
-#define VEC_CLEAR(vec) (vec).len = 0;
-
-#define QUEUE_RESIZE(queue, _cap)                                                  \
-    do {                                                                           \
-        void *tmp = calloc((_cap), sizeof((queue).data[0]));                       \
-        assert(tmp != NULL);                                                       \
-        uint32_t count = (queue).tail - (queue).head;                              \
-        for (uint32_t i = 0; i < count; i++) {                                     \
-            ((uint16_t *)tmp)[i] = (queue).data[((queue).head + i) % (queue).cap]; \
-        }                                                                          \
-        if ((queue).data != NULL)                                                  \
-            free((queue).data);                                                    \
-        (queue).data = tmp;                                                        \
-        (queue).head = 0;                                                          \
-        (queue).tail = count;                                                      \
-        (queue).cap = (_cap);                                                      \
-    } while (0)
-
-#define QUEUE_GROW(queue, _cap)                                                    \
-    do {                                                                           \
-        if ((queue).cap < (_cap)) {                                                \
-            QUEUE_RESIZE((queue), (_cap));                                         \
-        }                                                                          \
-    } while (0)
-
-#define QUEUE_PUSH(queue, el)                                                      \
-    do {                                                                           \
-        if ((queue).cap == 0) {                                                    \
-            QUEUE_RESIZE((queue), 16);                                             \
-        } else if ((queue).cap == ((queue).tail - (queue).head)) {                 \
-            QUEUE_RESIZE((queue), (queue).cap * 2);                                \
-        }                                                                          \
-        (queue).data[(queue).tail % (queue).cap] = (el);                           \
-        (queue).tail++;                                                            \
-    } while (0)
-
-#define QUEUE_POP(queue)                                                           \
-    do {                                                                           \
-        assert((queue).head < (queue).tail);                                       \
-        (queue).head++;                                                            \
-    } while (0)
-
-#define QUEUE_FRONT(queue) (queue).data[(queue).head % (queue).cap]
-
-#define QUEUE_EMPTY(queue) ((queue).head == (queue).tail)
-
-#define QUEUE_NEW { .head = 0, .tail = 0, .cap = 0, .data = NULL }
-
-#define QUEUE_FREE(queue)                                                          \
-    do {                                                                           \
-        if ((queue).data != NULL)                                                  \
-            free((queue).data);                                                    \
-    } while (0)
-
-#define QUEUE_CLEAR(queue)                                                         \
-    do {                                                                           \
-        (queue).head = 0;                                                          \
-        (queue).tail = 0;                                                          \
-    } while (0)
+#include "tree_sitter/alloc.h"
+#include "tree_sitter/array.h"
+#include "tree_sitter/parser.h"
 
 enum TokenType {
-    NEWLINE,
-    INDENT,
-    DEDENT,
+    DUMMY,  // also works as an error sentinel
+    COMMENT,
+    VSEMI,
+    VOPEN,
+    VCLOSE,
+    PRAGMA_OPEN,
+    PRAGMA_VCLOSE,
+    WITH_BEGIN,
+    KEYWORD_IN,
+};
+
+typedef enum {
+    LEX_STATE_NORMAL,
+    LEX_STATE_LAYOUT,
+    LEX_STATE_BOL,
+    LEX_STATE_EMPTY_LAYOUT,
+    LEX_STATE_PRAGMA,
+} LexState;
+
+static const char* lex_state_names[] = {
+    "NORMAL",
+    "LAYOUT",
+    "BOL",
+    "EMP_LAY",
+    "PRAGMA",
 };
 
 typedef struct {
-    uint32_t len;
-    uint32_t cap;
-    uint16_t *data;
-} indent_vec;
-
-static indent_vec indent_vec_new() {
-    indent_vec vec = VEC_NEW;
-    vec.data = calloc(1, sizeof(uint16_t));
-    vec.cap = 1;
-    return vec;
-}
-
-typedef struct {
-    uint32_t head;
-    uint32_t tail;
-    uint32_t cap;
-    uint16_t *data;
-} token_queue;
-
-static token_queue token_queue_new() {
-    token_queue queue = QUEUE_NEW;
-    queue.data = calloc(1, sizeof(uint16_t));
-    queue.cap = 1;
-    return queue;
-}
-
-typedef struct {
-    indent_vec indents;
-    uint32_t queued_dedent_count;
-    token_queue tokens;
+    Array(LexState) lex_state;
+    Array(uint32_t) open_layout;
+    bool cur_layout_confirmed;
 } Scanner;
+
+#define LAYOUT_CONFIRMED_FLAG (1 << 31)
 
 static inline void advance(TSLexer *lexer) { lexer->advance(lexer, false); }
 
 static inline void skip(TSLexer *lexer) { lexer->advance(lexer, true); }
 
+static inline LexState cur_lex_state(Scanner *scanner) {
+    assert(scanner->lex_state.size > 0);
+    return *array_back(&scanner->lex_state);
+}
+
+// we use 1-based column count just like Agda
+static inline uint32_t lexer_get_column(TSLexer *lexer) {
+    uint32_t n = lexer->get_column(lexer);
+    assert(n < INT32_MAX);
+    return n + 1;
+}
+
+static inline bool can_delimit_agda_id(int32_t c) {
+    // want   = all ascii except for (idchar or "_")
+    // idchar = digit or alpha or op or "'" or "\"
+    // op     = one of: "-!#$%&*+/<=>^|~?`[],:"
+    return (c >= 0 && c <= 32) || c == 0x7f ||
+        c == '"' || c == '(' || c == ')' || c == '.' ||
+        c == ';' || c == '@' || c == '{' || c == '}';
+}
+
+static void nestedComment(TSLexer *lexer) {
+    uint32_t depth = 1;
+    while (!lexer->eof(lexer)) {
+        int32_t prev = lexer->lookahead;
+        advance(lexer);
+        if (prev == '{' && lexer->lookahead == '-') {
+            advance(lexer);
+            depth++;
+        } else if (prev == '-' && lexer->lookahead == '}') {
+            advance(lexer);
+            depth--;
+            if (depth == 0) break;
+        }
+    }
+    lexer->mark_end(lexer);
+    // might reach EOF before closing a comment
+    lexer->result_symbol = depth == 0 ? COMMENT : DUMMY;
+}
+
+static void confirmTentativeBlocks(Scanner *scanner, uint32_t mcol) {
+    for (uint32_t i = scanner->open_layout.size; i--; ) {
+        uint32_t col = scanner->open_layout.contents[i] & INT32_MAX;
+        if (col < mcol) {
+            scanner->open_layout.contents[i] = scanner->open_layout.contents[i] | LAYOUT_CONFIRMED_FLAG;
+            mcol = col;
+        } else {
+            break;
+        }
+    }
+}
+
+static void confirmLayout(Scanner *scanner) {
+    if (scanner->lex_state.size) {
+        LexState s = cur_lex_state(scanner);
+        if (s == LEX_STATE_LAYOUT) {
+            // confirmLayoutComing
+            scanner->cur_layout_confirmed = true;
+            return;
+        }
+    }
+
+    // confirmLayoutAtNewLine = confirmTentativeBlocks Nothing
+    confirmTentativeBlocks(scanner, UINT32_MAX);
+}
+
 bool tree_sitter_agda_external_scanner_scan(void *payload, TSLexer *lexer,
                                             const bool *valid_symbols) {
     Scanner *scanner = (Scanner *)payload;
 
-    if (QUEUE_EMPTY(scanner->tokens)) {
-        if (valid_symbols[DEDENT] && scanner->queued_dedent_count > 0) {
-            scanner->queued_dedent_count--;
-            QUEUE_PUSH(scanner->tokens, DEDENT);
-            QUEUE_PUSH(scanner->tokens, NEWLINE);
-        } else {
-            bool skipped_newline = false;
-
-            while (lexer->lookahead == ' ' || lexer->lookahead == '\t' ||
-                   lexer->lookahead == '\r' || lexer->lookahead == '\n') {
-                if (lexer->lookahead == '\n') {
-                    skipped_newline = true;
-                    skip(lexer);
-                } else {
-                    skip(lexer);
-                }
-            }
-
-            if (lexer->eof(lexer)) {
-                if (valid_symbols[DEDENT] && scanner->indents.len > 1) {
-                    VEC_POP(scanner->indents);
-                    QUEUE_PUSH(scanner->tokens, DEDENT);
-                    QUEUE_PUSH(scanner->tokens, NEWLINE);
-                } else if (valid_symbols[NEWLINE]) {
-                    QUEUE_PUSH(scanner->tokens, NEWLINE);
-                }
-            } else {
-                bool next_token_is_comment = false;
-
-                uint16_t indent_length = (uint16_t)lexer->get_column(lexer);
-
-                bool indent = indent_length > VEC_BACK(scanner->indents);
-                bool dedent = indent_length < VEC_BACK(scanner->indents);
-
-                if (!next_token_is_comment) {
-                    if (skipped_newline) {
-                        if (indent) {
-                            if (valid_symbols[INDENT]) {
-                                VEC_PUSH(scanner->indents, indent_length);
-                                QUEUE_PUSH(scanner->tokens, INDENT);
-                            }
-                        } else if (dedent) {
-                            if (valid_symbols[NEWLINE]) {
-                                QUEUE_PUSH(scanner->tokens, NEWLINE);
-                            }
-                        } else {
-                            if (valid_symbols[NEWLINE]) {
-                                QUEUE_PUSH(scanner->tokens, NEWLINE);
-                            }
-                        }
-                    } else {
-                        if (indent) {
-                            if (valid_symbols[INDENT]) {
-                                VEC_PUSH(scanner->indents, indent_length);
-                                QUEUE_PUSH(scanner->tokens, INDENT);
-                            }
-                        } else if (dedent) {
-                            VEC_POP(scanner->indents);
-                            while (indent_length < VEC_BACK(scanner->indents)) {
-                                VEC_POP(scanner->indents);
-                                scanner->queued_dedent_count++;
-                            }
-                            if (valid_symbols[DEDENT]) {
-                                QUEUE_PUSH(scanner->tokens, DEDENT);
-                                QUEUE_PUSH(scanner->tokens, NEWLINE);
-                            } else {
-                                scanner->queued_dedent_count++;
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    if (QUEUE_EMPTY(scanner->tokens)) {
+    if (valid_symbols[DUMMY]) {
+        // in error recovery, do nothing
         return false;
     }
 
-    lexer->result_symbol = QUEUE_FRONT(scanner->tokens);
-    QUEUE_POP(scanner->tokens);
-    return true;
+    if (valid_symbols[WITH_BEGIN]) {
+        lexer->result_symbol = WITH_BEGIN;
+        return true;
+    }
+
+    if (valid_symbols[PRAGMA_VCLOSE]) {
+        (void) array_pop(&scanner->lex_state);
+        lexer->result_symbol = PRAGMA_VCLOSE;
+        return true;
+    }
+
+    while (true) {
+        assert(scanner->lex_state.size > 0);
+        lexer->log(lexer, "!!! Enter loop with lex state len %u, top %-6s, layout can open? %d, can close? %d, lookahead=%d",
+            scanner->lex_state.size, lex_state_names[cur_lex_state(scanner)], valid_symbols[VOPEN], valid_symbols[VCLOSE], lexer->lookahead);
+
+        LexState lst = cur_lex_state(scanner);
+
+        // detect layout keyword via an expected extra vopen token before scanning
+        // any input, to avoid dealing with lookaheads
+        if (lst == LEX_STATE_NORMAL && valid_symbols[VOPEN]) {
+            // --- withLayout -> enterLayout
+            lexer->log(lexer, "!!! NORMAL & can emit vopen, switch to LAYOUT");
+            array_push(&scanner->lex_state, LEX_STATE_LAYOUT);
+            continue;
+        }
+
+        // TODO: to avoid the complexity of "#-}" lookahead,
+        // hopefully pragma can be approximately parsed entirely by internal scanner
+        // note that (f)pragma's whitespace eating behavior is slightly different
+        if (lst == LEX_STATE_PRAGMA) {
+            return false;
+        }
+
+        while (lexer->lookahead == ' ' || lexer->lookahead == '\f' ||
+               lexer->lookahead == '\v' || lexer->lookahead == '\r') {
+            skip(lexer);
+        }
+        lexer->mark_end(lexer);
+
+        // we lookahead at most 2 char
+        bool is_eof = lexer->eof(lexer);
+        int32_t lookahead0 = lexer->lookahead;
+        int32_t lookahead1 = 0;
+        uint32_t column_lookahead = 0;
+
+        if (lookahead0 == '\n') {
+            if (lst == LEX_STATE_NORMAL) {
+                lexer->log(lexer, "!!! NORMAL && peeked '\\n'");
+                array_push(&scanner->lex_state, LEX_STATE_BOL);
+                // the BOL state will revisit the '\n' char
+                continue;
+            } else if (lst == LEX_STATE_LAYOUT || lst == LEX_STATE_BOL) {
+                lexer->log(lexer, "!!! %s && peeked '\\n'", lex_state_names[lst]);
+                confirmLayout(scanner);
+                skip(lexer);
+                continue;
+            }  // else fallthrough
+        }
+
+        if (lookahead0 == '-') {
+            // comment can be added anywhere in the syntax tree
+            advance(lexer);
+            lookahead1 = lexer->lookahead;
+            column_lookahead = 1;
+            if (lookahead1 == '-') {
+                // return false;
+                advance(lexer);
+                lexer->log(lexer, "!!! peeked \"--\", lexing line comment token");
+                while (lexer->lookahead && lexer->lookahead != '\n') {
+                    advance(lexer);
+                }
+                confirmLayout(scanner);
+                lexer->mark_end(lexer);
+                advance(lexer);
+                lexer->result_symbol = COMMENT;
+                return true;
+            } else if (lookahead1 == '}') {
+                // TODO: lex "-}" as an error token
+                advance(lexer);
+                lexer->mark_end(lexer);
+                lexer->result_symbol = DUMMY;
+                return true;
+            }  // else fallthrough
+        }
+
+        if (lookahead0 == '{') {
+            advance(lexer);
+            lookahead1 = lexer->lookahead;
+            column_lookahead = 1;
+            if (lookahead1 == '-') {
+                advance(lexer);
+                column_lookahead = 2;
+
+                // not a pragma -> a block comment
+                if (lexer->lookahead != '#') {
+                    nestedComment(lexer);
+                    return true;
+                } else if (lst == LEX_STATE_NORMAL) {
+                    advance(lexer);
+                    lexer->mark_end(lexer);
+                    lexer->result_symbol = PRAGMA_OPEN;
+                    array_push(&scanner->lex_state, LEX_STATE_PRAGMA);
+                    return true;
+                }  // else fallthrough
+            }
+        }
+
+        // NORMAL/BOL/LAYOUT/EMPTY_LAYOUT
+        if (lst == LEX_STATE_NORMAL) {
+            // special case lexing the token "in" and closing a layout
+            if (lookahead0 == 'i') {
+                advance(lexer);
+                lookahead1 = lexer->lookahead;
+                // column_lookahead = 1;  // not used anymore in this branch
+                if (lookahead1 != 'n') {
+                    return false;
+                }
+                advance(lexer);
+                // column_lookahead = 2;  // not used anymore in this branch
+                if (!can_delimit_agda_id(lexer->lookahead)) {
+                    return false;
+                }
+
+                // with ... in, or let ... in that does not need a layout close
+                if (valid_symbols[KEYWORD_IN]) {
+                    lexer->log(lexer, "!!! NORMAL & tokenized 'in': a plain keyword");
+                    lexer->mark_end(lexer);
+                    lexer->result_symbol = KEYWORD_IN;
+                    return true;
+                }
+
+                // let ... "in" whose "in" should also close a layout
+                // FIXME: > 1 because we never wants to pop the outermost layout
+                if (valid_symbols[VCLOSE] && scanner->open_layout.size > 1) {
+                    // Agda seems to handle this via an error token, but I cannot replicate the exact behavior in tree-sitter
+                    lexer->log(lexer, "!!! NORMAL & tokenized 'in': closing a \"let\" block (# open layout=%d)", scanner->open_layout.size);
+                    // assert(scanner->open_layout.size > 0);
+                    (void) array_pop(&scanner->open_layout);
+                    lexer->result_symbol = VCLOSE;
+                    return true;
+                }
+
+                lexer->log(lexer, "!!! NORMAL & tokenized 'in', but it is not valid here.");
+                return false;
+            }
+
+            // only in normal mode we can fallback to internal lexer
+            if (!is_eof) {
+                return false;
+            }
+        }
+
+        // taking epsilon-moves
+        if (lst == LEX_STATE_EMPTY_LAYOUT) {
+            lexer->log(lexer, "!!! EMPTY_LAYOUT");
+            // --- emptyLayout
+            (void) array_pop(&scanner->lex_state);
+            array_push(&scanner->lex_state, LEX_STATE_BOL);
+            lexer->result_symbol = VCLOSE;
+            return true;
+        }
+
+        if (lst == LEX_STATE_LAYOUT && valid_symbols[VOPEN]) {
+            lexer->log(lexer, "!!! LAYOUT, newLayoutBlock: prev layout size %u", scanner->open_layout.size);
+            // --- endWith newLayoutBlock
+            //   1. popLexState
+            (void) array_pop(&scanner->lex_state);
+
+            //   2. newLayoutBlock
+            //   2-1. popPendingLayout
+            bool pendingIsConfirmed = scanner->cur_layout_confirmed;
+            scanner->cur_layout_confirmed = false;
+
+            //   2-2. confirmedLayoutColumn
+            int prevOffs = 0;
+            for (uint32_t i = scanner->open_layout.size; i--; ) {
+                if (scanner->open_layout.contents[i] & LAYOUT_CONFIRMED_FLAG) {
+                    prevOffs = scanner->open_layout.contents[i] ^ LAYOUT_CONFIRMED_FLAG;
+                    break;
+                }
+            }
+            lexer->log(lexer, "!!! >> pendingConf? %d, prevOffs = %d", pendingIsConfirmed, prevOffs);
+
+            //   2-3. if prevOffs >= offset, then pushLexState, else (confirm top blocks + add layout block)
+            uint32_t offs = lexer_get_column(lexer) - column_lookahead;
+            lexer->log(lexer, "!!! >> nowOffs = %d", offs);
+
+            if (prevOffs >= offs) {
+                array_push(&scanner->lex_state, LEX_STATE_EMPTY_LAYOUT);
+            } else {
+                if (pendingIsConfirmed) {
+                    // confirmTentativeBlocks (Just offs)
+                    confirmTentativeBlocks(scanner, offs);
+                }
+
+                lexer->log(lexer, "!!! >> push open_layout (%d conf=%d)", offs, pendingIsConfirmed);
+                array_push(&scanner->open_layout, offs | (pendingIsConfirmed ? LAYOUT_CONFIRMED_FLAG : 0));
+            }
+
+            //   2-4. emit vopen
+            lexer->result_symbol = VOPEN;
+            return true;
+        }
+
+        if (is_eof) {
+            // --- popBlock: close all remaining open layouts
+            // the original lexer leaves this job to the parser through error recovery
+            lexer->log(lexer, "!!! EOF with %d open layout", scanner->open_layout.size);
+            if (scanner->open_layout.size > 0) {
+                (void) array_pop(&scanner->open_layout);
+                lexer->result_symbol = VCLOSE;
+                return true;
+            } else if (lst == LEX_STATE_NORMAL) {
+                // FIXME: emit a dummy token
+                return false;
+            }
+        }
+
+        if (lst == LEX_STATE_BOL) {
+            // --- offsideRule: getOffside of the first token on this line
+            uint32_t x = lexer_get_column(lexer) - column_lookahead;
+            lexer->log(lexer, "!!! BOL scanner->open_layout.size: %d", scanner->open_layout.size);
+            uint32_t n = scanner->open_layout.size == 0 ? 0 : (*array_back(&scanner->open_layout) & INT32_MAX);
+            lexer->log(lexer, "!!! BOL offsideRule: curr %d vs. prev %d", x, n);
+
+            if (x < n) {
+                assert(scanner->open_layout.size > 0);
+                // --- popBlock
+                (void) array_pop(&scanner->open_layout);
+                lexer->result_symbol = VCLOSE;
+                return true;
+            } else {
+                (void) array_pop(&scanner->lex_state);
+                if (x == n) {
+                    lexer->result_symbol = VSEMI;
+                    return true;
+                } else {
+                    // x > n; this branch may be problematic since it does not emit a token and reenters with an unknown lex state
+                    if (column_lookahead != 0) return false;
+                    continue;
+                }
+            }
+        }
+
+        // the above should have handled all lex states
+        assert(false);
+    }
+
+    return false;
 }
 
 unsigned tree_sitter_agda_external_scanner_serialize(void *payload,
                                                      char *buffer) {
     Scanner *scanner = (Scanner *)payload;
+    assert(scanner->lex_state.size <= UINT32_MAX / array_elem_size(&scanner->lex_state));
+    uint32_t state_size = array_elem_size(&scanner->lex_state) * scanner->lex_state.size;
+    assert(scanner->open_layout.size <= UINT32_MAX / array_elem_size(&scanner->open_layout));
+    uint32_t layout_size = array_elem_size(&scanner->open_layout) * scanner->open_layout.size;
 
-    if (scanner->indents.len * sizeof(uint16_t) + 1 >
-        TREE_SITTER_SERIALIZATION_BUFFER_SIZE) {
+    uint32_t total_size = 4 + 4 + state_size + layout_size + 1;
+    if (total_size <= state_size || total_size <= layout_size ||
+        total_size > TREE_SITTER_SERIALIZATION_BUFFER_SIZE) {
         return 0;
     }
 
-    unsigned size = 0;
+    uint32_t len = 0;
 
-    buffer[size++] = (char)scanner->queued_dedent_count;
+    memcpy(buffer + len, &scanner->lex_state.size, 4);
+    len += 4;
+    memcpy(buffer + len, &scanner->open_layout.size, 4);
+    len += 4;
+    memcpy(buffer + len, scanner->lex_state.contents, state_size);
+    len += state_size;
+    memcpy(buffer + len, scanner->open_layout.contents, layout_size);
+    len += layout_size;
 
-    memcpy(&buffer[size], scanner->indents.data,
-           scanner->indents.len * sizeof(uint16_t));
-    size += (unsigned)(scanner->indents.len * sizeof(uint16_t));
+    buffer[len] = scanner->cur_layout_confirmed;
+    len += 1;
 
-    return size;
+    assert(len == total_size);
+    return len;
+}
+
+static void init_state(Scanner *scanner) {
+    array_clear(&scanner->lex_state);
+    array_push(&scanner->lex_state, LEX_STATE_NORMAL);
+    array_push(&scanner->lex_state, LEX_STATE_LAYOUT);
+    array_clear(&scanner->open_layout);
+    scanner->cur_layout_confirmed = true;
 }
 
 void tree_sitter_agda_external_scanner_deserialize(void *payload,
                                                    const char *buffer,
                                                    unsigned length) {
     Scanner *scanner = (Scanner *)payload;
-
-    scanner->queued_dedent_count = 0;
-    VEC_CLEAR(scanner->indents);
-
     if (length == 0) {
-        if (buffer == NULL) {
-            VEC_PUSH(scanner->indents, 0);
-        }
-        return;
+        init_state(scanner);
+    } else {
+        uint32_t state_cnt;
+        uint32_t layout_cnt;
+
+        uint32_t len = 0;
+        memcpy(&state_cnt, buffer + len, 4);
+        assert(state_cnt <= UINT32_MAX / array_elem_size(&scanner->lex_state));
+        len += 4;
+        memcpy(&layout_cnt, buffer + len, 4);
+        assert(layout_cnt <= UINT32_MAX / array_elem_size(&scanner->open_layout));
+        len += 4;
+
+        array_clear(&scanner->lex_state);
+        array_extend(&scanner->lex_state, state_cnt, (LexState*)(buffer + len));
+        len += array_elem_size(&scanner->lex_state) * state_cnt;
+
+        array_clear(&scanner->open_layout);
+        array_extend(&scanner->open_layout, layout_cnt, (uint32_t*)(buffer + len));
+        len += array_elem_size(&scanner->open_layout) * layout_cnt;
+
+        scanner->cur_layout_confirmed = !!buffer[len];
+        len += 1;
+
+        assert(length == len);
     }
-
-    scanner->queued_dedent_count = (uint8_t)buffer[0];
-
-    unsigned size = 1;
-
-    if (length > size) {
-        VEC_GROW(scanner->indents,
-                 (uint32_t)(length - size) / sizeof(uint16_t));
-        scanner->indents.len = (length - size) / sizeof(uint16_t);
-        memcpy(scanner->indents.data, &buffer[size],
-               scanner->indents.len * sizeof(uint16_t));
-        size += (unsigned)(scanner->indents.len * sizeof(uint16_t));
-    }
-
-    if (scanner->indents.len == 0) {
-        VEC_PUSH(scanner->indents, 0);
-        return;
-    }
-
-    assert(size == length);
 }
 
 void *tree_sitter_agda_external_scanner_create() {
-    Scanner *scanner = calloc(1, sizeof(Scanner));
-    scanner->indents = indent_vec_new();
-    scanner->tokens = token_queue_new();
-    tree_sitter_agda_external_scanner_deserialize(scanner, NULL, 0);
+    Scanner *scanner = ts_calloc(1, sizeof(Scanner));
+    init_state(scanner);
     return scanner;
 }
 
 void tree_sitter_agda_external_scanner_destroy(void *payload) {
     Scanner *scanner = (Scanner *)payload;
-    VEC_FREE(scanner->indents);
-    QUEUE_FREE(scanner->tokens);
-    free(scanner);
+    array_delete(&scanner->lex_state);
+    array_delete(&scanner->open_layout);
+    ts_free(scanner);
 }

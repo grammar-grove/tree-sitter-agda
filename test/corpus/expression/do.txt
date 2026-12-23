@@ -131,3 +131,36 @@ f = do
                             (lhs (atom (qid)))
                             (rhs (expr (atom (qid)))))))
                     (stmt (atom (qid))))))))
+
+==================
+An in can close multiple layouts
+==================
+
+f = let x = do m in x
+g = b
+
+---
+
+(source_file
+  (function
+    (lhs
+      (atom (qid)))
+    (rhs
+      (expr
+        (let
+          (function
+            (lhs
+              (atom (qid)))
+            (rhs
+              (expr
+                (do
+                  (stmt
+                    (atom (qid)))))))
+          (expr
+            (atom (qid)))))))
+  (function
+    (lhs
+      (atom (qid)))
+    (rhs
+      (expr
+        (atom (qid))))))

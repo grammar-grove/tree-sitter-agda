@@ -457,3 +457,69 @@ f x = do
                 (rhs
                     (expr
                       (atom (qid))))))))))))
+
+==================
+Nested let ... in with consecutive dedents (contributed by @kamysh)
+==================
+
+f = let x = let y = a
+            in y
+    in x
+g = b
+
+---
+
+(source_file
+  (function
+    (lhs
+      (atom (qid)))
+    (rhs
+      (expr
+        (let
+          (function
+            (lhs
+              (atom (qid)))
+            (rhs
+              (expr
+                (let
+                  (function
+                    (lhs
+                      (atom (qid)))
+                    (rhs
+                      (expr
+                        (atom (qid)))))
+                  (expr
+                    (atom (qid)))))))
+          (expr
+            (atom (qid)))))))
+  (function
+    (lhs
+      (atom (qid)))
+    (rhs
+      (expr
+        (atom (qid))))))
+
+==================
+A let-binder can begin with hyphen ("-")
+==================
+
+f = let -in = a in -in
+
+---
+
+(source_file
+  (function
+    (lhs
+      (atom (qid)))
+    (rhs
+      (expr
+        (let
+          (function
+            (lhs
+              (atom (qid)))
+            (rhs
+              (expr
+                (atom (qid)))))
+          (expr
+            (atom
+              (qid))))))))

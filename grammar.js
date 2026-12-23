@@ -17,19 +17,32 @@ module.exports = grammar({
 
   extras: $ => [
     $.comment,
-    $.pragma,
+    // $.pragma,
     /\s|\\n/,
   ],
 
   externals: $ => [
-    $._newline,
-    $._indent,
-    $._dedent,
+    $._dummy,
+    $.comment,
+    $._vsemi,
+    $._vopen,
+    $._vclose,
+    $._pragma_open,
+    $._pragma_vclose,
+    $._with_begin,
+    $._keyword_in,
   ],
 
   rules: {
-    source_file: $ => repeat(seq($._declaration, $._newline)),
+    source_file: $ => seq(
+      $._vopen,
+      // TopDeclarations
+      optional($._declarations1),
+      // maybe_vclose
+      optional($._vclose),
+    ),
 
+    _semi: $ => choice(';', $._vsemi),
 
     // //////////////////////////////////////////////////////////////////////
     // Constants
@@ -44,12 +57,20 @@ module.exports = grammar({
     // Top-level Declarations
     // //////////////////////////////////////////////////////////////////////
 
-    // Declarations
-    // indented, 1 or more declarations
-    _declaration_block: $ => block($, $._declaration),
-
-    // Declarations0: use `optional($._declaration_block)` instead
-    // _declaration_block0: $ => block($, optional($._declaration)),
+    // Declarations0
+    // indented, 0 or more declarations
+    _declarations: $ => layout($, $._declarations1),
+    _declarations0: $ => choice(
+      seq($._vopen, $._vclose),
+      $._declarations,
+    ),
+    _declarations1: $ => seq(
+      $._declaration,
+      optional(choice(
+        seq($._semi, $._declarations1),
+        $._vsemi,
+      )),
+    ),
 
     // Declaration
     _declaration: $ => choice(
@@ -85,14 +106,21 @@ module.exports = grammar({
     // Fields
     fields: $ => seq(
       'field',
-      $._signature_block,
+      optional($._arg_type_signatures_or_empty),
     ),
 
-    // ArgTypeSignatures
-    _signature_block: $ => block($, $.signature),
+    // ArgTypeSignaturesOrEmpty
+    _arg_type_signatures_or_empty: $ => layout(
+      $,
+      // ArgTypeSignatures0
+      optional($._arg_type_signatures1)),
 
+    // ArgTypeSignatures
+    _arg_type_signatures: $ => layout($, $._arg_type_signatures1),
+    // ArgTypeSignatures1
+    _arg_type_signatures1: $ => sepR($._semi, $.signature),
     // ArgTypeSigs
-    signature: $ => choice(
+    _arg_type_sigs: $ => choice(
       seq(
         optional('overlap'),
         $._modal_arg_ids,
@@ -101,9 +129,11 @@ module.exports = grammar({
       ),
       seq(
         'instance',
-        $._signature_block,
+        $._arg_type_signatures,
       ),
     ),
+
+    signature: $ => $._arg_type_sigs,
 
     // ModalArgIds
     _modal_arg_ids: $ => seq(repeat($.attribute), $._arg_ids),
@@ -135,12 +165,12 @@ module.exports = grammar({
 
     // LHS
     lhs_decl: $ => seq(
-      alias($._with_exprs, $.function_name),
+      alias($._unnamed_with_exprs, $.function_name),
       optional($.rewrite_equations),
       optional($.with_expressions),
     ),
     lhs_defn: $ => prec(1, seq(
-      $._with_exprs,
+      $._unnamed_with_exprs,
       optional($.rewrite_equations),
       optional($.with_expressions),
     )),
@@ -149,11 +179,11 @@ module.exports = grammar({
     rhs_decl: $ => seq(':', $.expr),
     rhs_defn: $ => seq('=', $.expr),
 
-    // WithExpressions
-    with_expressions: $ => seq('with', $.expr),
+    // WHS/WithExpressions
+    with_expressions: $ => seq('with', $._with_begin, alias($._with_exprs, $.expr)),
 
-    // RewriteEquations
-    rewrite_equations: $ => seq('rewrite', $._with_exprs),
+    // WHS/UnnamedWithExprs
+    rewrite_equations: $ => seq('rewrite', $._unnamed_with_exprs),
 
     // WhereClause
     where: $ => seq(
@@ -162,7 +192,7 @@ module.exports = grammar({
         $.bid,
       )),
       'where',
-      optional($._declaration_block),
+      $._declarations0,
     ),
 
     // //////////////////////////////////////////////////////////////////////
@@ -172,18 +202,19 @@ module.exports = grammar({
     data_name: $ => alias($.id, 'data_name'),
 
     data: $ => seq(
-      choice('data', 'codata'),
+      'data',
       $.data_name,
       optional($._typed_untyped_bindings),
       optional(seq(':', $.expr)),
       'where',
-      optional($._declaration_block),
+      $._declarations0,
     ),
 
     // //////////////////////////////////////////////////////////////////////
     // Declaration: Data Signature
     // //////////////////////////////////////////////////////////////////////
 
+    // DataSig
     data_signature: $ => seq(
       'data',
       $.data_name,
@@ -199,21 +230,22 @@ module.exports = grammar({
     // Record
     record: $ => seq(
       'record',
-      alias($._atom_no_curly, $.record_name),
+      alias($._expr3_no_curly, $.record_name),
       optional($._typed_untyped_bindings),
       optional(seq(':', $.expr)),
+      'where',
       $.record_declarations_block,
     ),
 
     // RecordDeclarations
-    record_declarations_block: $ => seq(
-      'where',
-      indent($,
-        // RecordDirectives
-        repeat(seq($._record_directive, $._newline)),
-        repeat(seq($._declaration, $._newline)),
+    record_declarations_block: $ =>
+      choice(
+        seq($._vopen, $._vclose),
+        layout($,
+          // FIXME: do not want to deal with conflicts
+          sepR($._semi, choice($._record_directive, $._declaration)),
+        ),
       ),
-    ),
 
     // RecordDirective
     _record_directive: $ => choice(
@@ -221,14 +253,15 @@ module.exports = grammar({
       $.record_constructor_instance,
       $.record_induction,
       $.record_eta,
+      // XXX: missing pattern matching
     ),
-    // RecordConstructorName
+    // RecordConstructorName/RecordConstructorName
     record_constructor: $ => seq('constructor', $.id),
 
     // Declaration of record constructor name.
     record_constructor_instance: $ => seq(
       'instance',
-      block($, $.record_constructor),
+      layout($, $.record_constructor),
     ),
 
     // RecordInduction
@@ -250,7 +283,7 @@ module.exports = grammar({
 
     record_signature: $ => seq(
       'record',
-      alias($._atom_no_curly, $.record_name),
+      alias($._expr3_no_curly, $.record_name),
       optional($._typed_untyped_bindings),
       ':',
       $.expr,
@@ -272,16 +305,23 @@ module.exports = grammar({
 
     generalize: $ => seq(
       'variable',
-      optional($._signature_block),
+      layout($, optional(alias($._generalize_inner, $.signature))),
     ),
+
+    _generalize_inner: $ => choice(
+      seq(optional($._generalize_inner), $._semi, $._modal_arg_type_sigs),
+      $._modal_arg_type_sigs,
+    ),
+
+    _modal_arg_type_sigs: $ => seq($._modal_arg_ids, ':', $.expr),
 
     // //////////////////////////////////////////////////////////////////////
     // Declaration: Mutual
     // //////////////////////////////////////////////////////////////////////
 
     mutual: $ => seq(
-      'mutual',
-      optional($._declaration_block),
+      optional('interleaved'), 'mutual',
+      $._declarations0,
     ),
 
     // //////////////////////////////////////////////////////////////////////
@@ -290,7 +330,7 @@ module.exports = grammar({
 
     abstract: $ => seq(
       'abstract',
-      optional($._declaration_block),
+      $._declarations0,
     ),
 
     // //////////////////////////////////////////////////////////////////////
@@ -299,7 +339,7 @@ module.exports = grammar({
 
     private: $ => seq(
       'private',
-      optional($._declaration_block),
+      $._declarations0,
     ),
 
     // //////////////////////////////////////////////////////////////////////
@@ -308,7 +348,7 @@ module.exports = grammar({
 
     instance: $ => seq(
       'instance',
-      optional($._declaration_block),
+      $._declarations0,
     ),
 
     // //////////////////////////////////////////////////////////////////////
@@ -317,7 +357,7 @@ module.exports = grammar({
 
     macro: $ => seq(
       'macro',
-      optional($._declaration_block),
+      $._declarations0,
     ),
 
     // //////////////////////////////////////////////////////////////////////
@@ -326,7 +366,7 @@ module.exports = grammar({
 
     postulate: $ => seq(
       'postulate',
-      optional($._declaration_block),
+      $._declarations0,
     ),
 
     // //////////////////////////////////////////////////////////////////////
@@ -335,18 +375,14 @@ module.exports = grammar({
 
     primitive: $ => seq(
       'primitive',
-      optional($._type_signature_block),
+      $.type_signature,
     ),
 
-    // TypeSignatures
-    _type_signature_block: $ => block($, $.type_signature),
-
-    // TypeSigs
-    type_signature: $ => seq(
-      $._field_names,
-      ':',
-      $.expr,
-    ),
+    // compat only for ArgTypeSignaturesOrEmpty
+    type_signature: $ => layout(
+      $,
+      // ArgTypeSignatures0
+      optional(sepR($._semi, $._arg_type_sigs))),
 
     // //////////////////////////////////////////////////////////////////////
     // Declaration: Open
@@ -429,23 +465,39 @@ module.exports = grammar({
       alias(choice($._qid, '_'), $.module_name),
       optional($._typed_untyped_bindings),
       'where',
-      optional($._declaration_block),
+      $._declarations0,
     ),
 
     // //////////////////////////////////////////////////////////////////////
     // Declaration: Pragma
     // //////////////////////////////////////////////////////////////////////
 
-    // Pragma / DeclarationPragma
-    pragma: _ => token(seq(
-      '{-#',
-      repeat(choice(
-        /[^#]/,
-        /#[^-]/,
-        /#\-[^}]/,
-      )),
-      '#-}',
+    _pragma_part: _ => token(choice(
+      seq('"', /(?:\\[\s\S]|[^\\"])*/, '"'),
+      /[^ \t\n\f\v\r"]+/,
     )),
+
+    _fpragma_part: _ => token(/[^ \t\n\f\v\r]+/),
+
+    _fpragma: $ => repeat1(choice(
+      $._fpragma_part,
+      seq('{-#', optional($._fpragma), '#-}'),
+    )),
+
+    // Pragma / DeclarationPragma
+    pragma: $ => seq(
+      alias($._pragma_open, '{-#'),
+      choice(
+        repeat1($._pragma_part),
+        seq('COMPILE', repeat1($._fpragma_part)),
+        seq('FOREIGN',
+          field('backend', $._fpragma_part),
+          field('code', $._fpragma),
+        ),
+      ),
+      '#-}',
+      $._pragma_vclose,
+    ),
 
     // CatchallPragma
     catchall_pragma: _ => seq('{-#', 'CATCHALL', '#-}'),
@@ -573,74 +625,74 @@ module.exports = grammar({
     expr: $ => choice(
       seq($._typed_bindings, $._ARROW, $.expr),
       seq(optional($.attributes), $._atoms, $._ARROW, $.expr),
-      seq($._with_exprs, '=', $.expr),
-      prec(-1, $._with_exprs), // lowest precedence
+      prec(-1, $._unnamed_with_exprs), // lowest precedence
     ),
     stmt: $ => choice(
       seq($._typed_bindings, $._ARROW, $.expr),
       seq(optional($.attributes), $._atoms, $._ARROW, $.expr),
-      seq($._with_exprs, '=', $.expr),
-      prec(-1, $._with_exprs_stmt), // lowest precedence
+      // seq($._unnamed_with_exprs, '=', $.expr),
+      prec(-1, $._unnamed_with_exprs), // lowest precedence
     ),
 
-    // WithExprs/Expr1
-    _with_exprs: $ => seq(
-      repeat(seq($._atoms, '|')),
+    // UnnamedWithExprs/Expr1
+    _unnamed_with_exprs: $ => choice(
+      seq($._atoms, '|', $._unnamed_with_exprs),
       $._application,
     ),
-    _with_exprs_stmt: $ => seq(
-      repeat(seq($._atoms, '|')),
-      $._application_stmt,
+
+    // WithExprs
+    _with_exprs: $ => seq(
+      $._atoms,
+      optional(seq(alias($._keyword_in, 'in'), $.id)),
+      optional(seq('|', $._with_exprs)),
     ),
 
     // ExprOrAttr
     _expr_or_attr: $ => choice(
       $.literal,
       $._qid,
-      paren($.expr),
+      paren($._expr4),
+    ),
+
+    _expr4: $ => choice(
+      seq($._unnamed_with_exprs, '=', $.expr),
+      $.expr,
     ),
 
     // Application
-    _application: $ => seq(
-      optional($._atoms),
+    _application: $ => choice(
       $._expr2,
-    ),
-    _application_stmt: $ => seq(
-      optional($._atoms),
-      $._expr2_stmt,
+      seq($.atom, $._application),
     ),
 
-    // Expr
-    _expr2_without_let: $ => choice(
+    // Expr2
+    _expr2: $ => choice(
       $.lambda,
       alias($.lambda_extended_or_absurd, $.lambda),
       $.forall,
-      $.do,
-      prec(-1, $.atom),
-      seq('quoteGoal', $.id, 'in', $.expr),
-      seq('tactic', $._atoms),
-      seq('tactic', $._atoms, '|', $._with_exprs),
-    ),
-    _expr2: $ => choice(
-      $._expr2_without_let,
       $.let,
-    ),
-    _expr2_stmt: $ => choice(
-      $._expr2_without_let,
-      alias($.let_in_do, $.let),
+      $.do,
+      $.atom,
+      // this is unused? can remove because 'in' interrupts 'instance'
+      // seq('quoteGoal', $.id, 'in', $.expr),
+      seq('tactic', $._atoms),
     ),
 
     // Expr3
     atom: $ => choice(
       $._atom_curly,
-      $._atom_no_curly,
+      $._expr3_no_curly,
     ),
-    // Application3 / OpenArgs
-    _atoms: $ => repeat1($.atom),
+    // Application3 / OpenArgs (=optional)
+    _atoms: $ => seq($.atom, optional($._atoms)),
 
-    _atom_curly: $ => brace(optional($.expr)),
+    // XXX: missing '{{' Expr4 '}}'
+    _atom_curly: $ => choice(
+      brace(optional($._expr4)),
+      brace_double(optional($._expr4)),
+    ),
 
-    _atom_no_curly: $ => choice(
+    _expr3_no_curly: $ => choice(
       '_',
       'Prop',
       $.SetN,
@@ -649,13 +701,12 @@ module.exports = grammar({
       'quoteContext',
       'unquote',
       $.PropN,
-      brace_double($.expr),
-      idiom($.expr),
+      idiom(alias($._unnamed_with_exprs, $.expr)),
+      '(|)',
       seq('(', ')'),
-      seq('{{', '}}'),
-      seq('⦃', '⦄'),
       seq($.id, '@', $.atom),
       seq('.', $.atom),
+      seq('..', $.atom),
       $.record_assignments,
       alias($.field_assignments, $.record_assignments),
       $._ELLIPSIS,
@@ -665,40 +716,12 @@ module.exports = grammar({
     // ForallBindings
     forall: $ => seq($._FORALL, $._typed_untyped_bindings, $._ARROW, $.expr),
 
-    // LetBody
     let: $ => prec.right(seq(
       'let',
-      // declarations
-      optional($._indent),
-      repeat(seq($._declaration, $._newline)),
-      $._declaration,
-      // in case that there's a newline between declarations and $._let_body
-      optional($._newline),
-
-      $._let_body,
+      $._declarations,
+      // LetBody
+      optional(seq(alias($._keyword_in, 'in'), $.expr)),
     )),
-
-    // special `let...in` in do statements
-    let_in_do: $ => prec.right(seq(
-      'let',
-      // declarations
-      optional($._indent),
-      repeat(seq($._declaration, $._newline)),
-      $._declaration,
-      //
-      choice(
-        seq($._newline, $._dedent),
-        // covers the newline between declarations and $._let_body
-        seq($._newline, $._let_body),
-        // covers the rest of the cases
-        $._let_body,
-      ),
-    )),
-
-    _let_body: $ => seq(
-      'in',
-      $.expr,
-    ),
 
     // LamBindings
     lambda: $ => seq(
@@ -729,7 +752,7 @@ module.exports = grammar({
         // LamClauses
         brace($._lambda_clauses),
         // LamWhereClauses
-        seq('where', $._lambda_clauses),
+        seq('where', layout($, $._lambda_clauses)),
         // AbsurdLamBindings
         $._lambda_bindings,
       ),
@@ -737,7 +760,7 @@ module.exports = grammar({
 
     // bunch of `$._lambda_clause_maybe_absurd` sep by ';'
     _lambda_clauses: $ => prec.left(seq(
-      repeat(seq($._lambda_clause_maybe_absurd, ';')),
+      repeat(seq($._lambda_clause_maybe_absurd, $._semi)),
       $._lambda_clause_maybe_absurd,
     )),
 
@@ -761,21 +784,26 @@ module.exports = grammar({
       $.expr,
     ),
 
-    // DoStmts
     do: $ => seq('do',
-      block($, $._do_stmt),
+      layout($, $._do_stmts),
     ),
+
+    // DoStmts
+    _do_stmts: $ => seq(
+      $._do_stmt,
+      optional(
+        choice($._vsemi, seq($._semi, $._do_stmts)))),
 
     // DoStmt
     _do_stmt: $ => seq(
-      $.stmt,
+      $.stmt, // should be expr???
       optional($.do_where),
     ),
 
     // DoWhere
     do_where: $ => seq(
       'where',
-      $._lambda_clauses,
+      layout($, $._lambda_clauses),
     ),
 
     // RecordAssignments
@@ -786,7 +814,7 @@ module.exports = grammar({
 
     field_assignments: $ => seq(
       'record',
-      $._atom_no_curly,
+      $._expr3_no_curly,
       brace(optional($._field_assignments)),
     ),
 
@@ -840,7 +868,7 @@ module.exports = grammar({
       brace($.attributes, $._binding_ids_and_absurds, ':', $.expr),
       brace_double($.attributes, $._binding_ids_and_absurds, ':', $.expr),
       paren($.open),
-      paren('let', $._declaration_block),
+      paren('let', $._declarations),
     ),
 
     // TypedUntypedBindings1
@@ -879,24 +907,6 @@ module.exports = grammar({
       /\".*\"/,
     ),
 
-    // //////////////////////////////////////////////////////////////////////
-    // Comment
-    // //////////////////////////////////////////////////////////////////////
-
-    comment: _ => token(choice(
-      prec(100, seq('--', /.*/)),
-      seq('{--}'),
-      seq(
-        '{-',
-        /[^#]/,
-        repeat(choice(
-          /[^-]/, // anything but -
-          /-[^}]/, // - not followed by }
-        )),
-        /-}/,
-      ),
-    )),
-
     // setN
     SetN: $ => prec.right(2, seq('Set', optional($.atom))),
 
@@ -931,7 +941,7 @@ function sepR(sep, rule) {
 }
 
 /**
- * Creates a rule that requires indentation before and dedentation after.
+ * Creates a rule that encloses rules with a layout.
  *
  * @param {GrammarSymbols<any>} $
  *
@@ -939,27 +949,12 @@ function sepR(sep, rule) {
  *
  * @returns {SeqRule}
  */
-function indent($, ...rule) {
+function layout($, ...rule) {
   return seq(
-    $._indent,
+    $._vopen,
     ...rule,
-    $._dedent,
+    $._vclose,
   );
-}
-
-// 1 or more $RULE ending with a NEWLINE
-/**
- * Creates a rule that uses an indentation block, where each line is a rule.
- * The indentation is required before and dedentation is required after.
- *
- * @param {GrammarSymbols<any>} $
- *
- * @param {RuleOrLiteral} rules
- *
- * @returns {SeqRule}
- */
-function block($, rules) {
-  return indent($, repeat1(seq(rules, $._newline)));
 }
 
 // //////////////////////////////////////////////////////////////////////

@@ -16,3 +16,43 @@ Pragmas
     (pragma)
     (pragma)
     (pragma))
+
+==================
+Line break in pragma strings
+==================
+
+{-# WARNING_ON_USAGE toForeign
+"Warning: toForeign was deprecated in 2.0.
+Please use Foreign.Haskell.Coerce.coerce instead."
+#-}
+
+{-# COMPILE JS
+    primFloatRound = function(x) {
+        x = agdaRTS._primFloatRound(x);
+        if (x === null) {
+            return z_jAgda_Agda_Builtin_Maybe["Maybe"]["nothing"];
+        }
+        else {
+            return z_jAgda_Agda_Builtin_Maybe["Maybe"]["just"](x);
+        }
+    };
+#-}
+
+---
+
+(source_file
+    (pragma)
+    (pragma))
+
+==================
+Nested foreign pragmas
+==================
+
+{-# FOREIGN GHC {-# LANGUAGE CPP #-} #-}
+{-# COMPILE JS World = "{-# cannot contain pragma open #-}" #-}
+
+---
+
+(source_file
+    (pragma)
+    (pragma))
