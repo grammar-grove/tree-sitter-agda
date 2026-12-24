@@ -15,16 +15,25 @@ const PAREN = [["(", ")"]];
 
 // numbers and literals
 const integer = /\-?(0x[0-9a-fA-F]+|[0-9]+)/;
+const float = /\-?[0-9]+(\.[0-9]+([eE][-+]?[0-9]+)?|[eE][-+]?[0-9]+)/;
+// A backslash escapes anything, the newline opening a string gap included.
+const string = /"(\\[\s\S]|[^"\\\n])*"/;
+const char = /'([^'\\\n]|\\[^\n][^'\s]*)'/;
 
 module.exports = grammar({
   name: "agda",
 
   word: ($) => $.id,
 
+  conflicts: ($) => [
+    [$._binding_ids_and_absurds, $.lambda_clause_absurd],
+    [$._binding_ids_and_absurds, $._expr_or_attr],
+  ],
+
   extras: ($) => [
     $.comment,
     // $.pragma,
-    /\s|\\n/,
+    /\s/,
   ],
 
   externals: ($) => [
@@ -89,7 +98,7 @@ module.exports = grammar({
         $.postulate,
         $.primitive,
         $.open,
-        $.import,
+        $._import_statement,
         $.module_macro,
         $.module,
         $.pragma,
@@ -164,11 +173,12 @@ module.exports = grammar({
     // Declaration: Data
     // //////////////////////////////////////////////////////////////////////
 
-    data_name: ($) => alias($.id, "data_name"),
+    data_name: ($) => choice(alias($.id, "data_name"), alias("_", "data_name")),
 
     data: ($) =>
       seq(
         "data",
+        optional($.attributes),
         $.data_name,
         optional($._typed_untyped_bindings),
         optional(seq(":", $.expr)),
@@ -191,6 +201,7 @@ module.exports = grammar({
     record: ($) =>
       seq(
         "record",
+        optional($.attributes),
         alias($._expr3_no_curly, $.record_name),
         optional($._typed_untyped_bindings),
         optional(seq(":", $.expr)),
@@ -216,6 +227,7 @@ module.exports = grammar({
         $.record_constructor_instance,
         $.record_induction,
         $.record_eta,
+        $.record_pattern,
         // XXX: missing pattern matching
       ),
     // RecordConstructorName/RecordConstructorName
@@ -226,6 +238,8 @@ module.exports = grammar({
 
     // RecordInduction
     record_induction: (_) => choice("inductive", "coinductive"),
+
+    record_pattern: (_) => "pattern",
 
     // RecordEta
     record_eta: (_) => choice("eta-equality", "no-eta-equality"),
@@ -241,7 +255,7 @@ module.exports = grammar({
     // Declaration: Infix
     // //////////////////////////////////////////////////////////////////////
 
-    infix: ($) => seq(choice("infix", "infixl", "infixr"), $.integer, repeat1($.bid)),
+    infix: ($) => seq($._fixity, repeat1($.bid)),
 
     // //////////////////////////////////////////////////////////////////////
     // Declaration: Generalize
@@ -310,6 +324,7 @@ module.exports = grammar({
 
     open: ($) => seq("open", choice($.import, $.module_name), optional($._atoms), optional($._import_directives)),
     import: ($) => seq("import", $.module_name),
+    _import_statement: ($) => seq($.import, optional($._atoms), optional($._import_directives)),
 
     // ModuleName
     module_name: ($) => $._qid,
@@ -331,7 +346,10 @@ module.exports = grammar({
     _comma_import_names: ($) => sepR(";", $._import_name),
 
     // Renaming
-    renaming: ($) => seq(optional("module"), $.id, "to", $.id),
+    renaming: ($) => seq(optional("module"), $.id, "to", optional($._fixity), $.id),
+    _fixity: ($) => seq(choice("infix", "infixl", "infixr"), $._level),
+    _level: ($) => choice($.integer, alias($._fraction, $.integer)),
+    _fraction: (_) => float,
 
     // ImportName
     _import_name: ($) => seq(optional("module"), $.id),
@@ -361,6 +379,7 @@ module.exports = grammar({
     module: ($) =>
       seq(
         "module",
+        optional($.attributes),
         alias(choice($._qid, "_"), $.module_name),
         optional($._typed_untyped_bindings),
         "where",
@@ -447,7 +466,7 @@ module.exports = grammar({
     // //////////////////////////////////////////////////////////////////////
 
     // identifier: http://wiki.portal.chalmers.se/agda/pmwiki.php?n=ReferenceManual.Names
-    id: (_) => /([^\s\\.\"\(\)\{\}@\'\\_]|\\[^\sa-zA-Z]|_[^\s;\.\"\(\)\{\}@])[^\s;\.\"\(\)\{\}@]*/,
+    id: (_) => /([^\s\\.\"\(\)\{\}@\'\\_]|\\[^\sa-zA-Z.;"(){}@]|_[^\s;\.\"\(\)\{\}@])[^\s;\.\"\(\)\{\}@]*/,
 
     // qualified identifier: http://wiki.portal.chalmers.se/agda/pmwiki.php?n=ReferenceManual.Names
     _qid: ($) =>
@@ -455,7 +474,7 @@ module.exports = grammar({
         choice(
           // eslint-disable-next-line max-len
           alias(
-            /(([^\s;\.\"\(\)\{\}@\'\\_]|\\[^\sa-zA-Z]|_[^\s;\.\"\(\)\{\}@])[^\s;\.\"\(\)\{\}@]*\.)*([^\s;\.\"\(\)\{\}@\'\\_]|\\[^\sa-zA-Z]|_[^\s;\.\"\(\)\{\}@])[^\s;\.\"\(\)\{\}@]*/,
+            /(([^\s;\.\"\(\)\{\}@\'\\_]|\\[^\sa-zA-Z.;"(){}@]|_[^\s;\.\"\(\)\{\}@])[^\s;\.\"\(\)\{\}@]*\.)*([^\s;\.\"\(\)\{\}@\'\\_]|\\[^\sa-zA-Z.;"(){}@]|_[^\s;\.\"\(\)\{\}@])[^\s;\.\"\(\)\{\}@]*/,
             $.qid,
           ),
           alias($.id, $.qid),
@@ -492,17 +511,7 @@ module.exports = grammar({
       ),
 
     // CommaBIds / CommaBIdAndAbsurds
-    _binding_ids_and_absurds: ($) =>
-      prec(
-        -1,
-        choice(
-          $._application,
-          seq($._qid, "=", $._qid),
-          seq($._qid, "=", "_"),
-          seq("-", "=", $._qid),
-          seq("-", "=", "_"),
-        ),
-      ),
+    _binding_ids_and_absurds: ($) => choice($._application, seq($._qid, "=", $._qid), seq($._qid, "=", "_")),
 
     // Attribute
     attribute: ($) => seq("@", $._expr_or_attr),
@@ -726,8 +735,8 @@ module.exports = grammar({
     // <0,code> @integer       { literal LitNat }
     // <0,code> @float         { literal LitFloat }
     integer: (_) => integer,
-    string: (_) => /\".*\"/,
-    literal: (_) => choice(integer, /\".*\"/),
+    string: (_) => string,
+    literal: (_) => choice(integer, float, string, char),
 
     // setN
     SetN: ($) => prec.right(2, seq("Set", optional($.atom))),

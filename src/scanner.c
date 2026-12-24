@@ -150,6 +150,14 @@ bool tree_sitter_agda_external_scanner_scan(void *payload, TSLexer *lexer,
             continue;
         }
 
+        // A VOPEN follows a layout keyword, so a beginning-of-line state still pending from a block closed just
+        // before it (a `;` or `}` after `λ where` clauses) is stale and would hide the new block. ~keep
+        if (lst == LEX_STATE_BOL && valid_symbols[VOPEN]) {
+            (void) array_pop(&scanner->lex_state);
+            array_push(&scanner->lex_state, LEX_STATE_LAYOUT);
+            continue;
+        }
+
         // TODO: to avoid the complexity of "#-}" lookahead,
         // hopefully pragma can be approximately parsed entirely by internal scanner
         // note that (f)pragma's whitespace eating behavior is slightly different
@@ -274,6 +282,13 @@ bool tree_sitter_agda_external_scanner_scan(void *payload, TSLexer *lexer,
 
                 lexer->log(lexer, "!!! NORMAL & tokenized 'in', but it is not valid here.");
                 return false;
+            }
+
+            // A block opened inside brackets ends where they close: `(let x = y)`, `(let open M)`. ~keep
+            if ((lookahead0 == ')' || lookahead0 == '}') && valid_symbols[VCLOSE] && scanner->open_layout.size > 1) {
+                (void) array_pop(&scanner->open_layout);
+                lexer->result_symbol = VCLOSE;
+                return true;
             }
 
             // only in normal mode we can fallback to internal lexer

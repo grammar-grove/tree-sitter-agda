@@ -1,0 +1,314 @@
+
+=================================================
+Strings and characters end at their closing quote
+=================================================
+
+pair = "a" ++ 'b' ∷ "c\"d" ∷ '\'' ∷ 1.5 ∷ []
+
+---
+
+(source_file
+  (function
+    (lhs
+      (atom
+        (qid)))
+    (rhs
+      (expr
+        (atom
+          (literal))
+        (atom
+          (qid))
+        (atom
+          (literal))
+        (atom
+          (qid))
+        (atom
+          (literal))
+        (atom
+          (qid))
+        (atom
+          (literal))
+        (atom
+          (qid))
+        (atom
+          (literal))
+        (atom
+          (qid))
+        (atom
+          (qid))))))
+
+===============================
+Names starting with a backslash
+===============================
+
+x \\ y = x
+diff = a \≡ b
+
+---
+
+(source_file
+  (function
+    (lhs
+      (atom
+        (qid))
+      (atom
+        (qid))
+      (atom
+        (qid)))
+    (rhs
+      (expr
+        (atom
+          (qid)))))
+  (function
+    (lhs
+      (atom
+        (qid)))
+    (rhs
+      (expr
+        (atom
+          (qid))
+        (atom
+          (qid))
+        (atom
+          (qid))))))
+
+==============================
+Implicit arguments of a lambda
+==============================
+
+const = λ {x} {y} → x
+clauses = λ { {x} y → y }
+
+---
+
+(source_file
+  (function
+    (lhs
+      (atom
+        (qid)))
+    (rhs
+      (expr
+        (lambda
+          (untyped_binding
+            (atom
+              (qid)))
+          (untyped_binding
+            (atom
+              (qid)))
+          (expr
+            (atom
+              (qid)))))))
+  (function
+    (lhs
+      (atom
+        (qid)))
+    (rhs
+      (expr
+        (lambda
+          (lambda_clause
+            (atom
+              (expr
+                (atom
+                  (qid))))
+            (atom
+              (qid))
+            (expr
+              (atom
+                (qid)))))))))
+
+============================================
+Brackets close the blocks opened inside them
+============================================
+
+swap : (let T = Set) (let open M) → T
+both = (λ where a → a) b
+
+---
+
+(source_file
+  (function
+    (lhs
+      (function_name
+        (atom
+          (qid))))
+    (rhs
+      (expr
+        (typed_binding
+          (function
+            (lhs
+              (atom
+                (qid)))
+            (rhs
+              (expr
+                (atom
+                  (SetN))))))
+        (typed_binding
+          (open
+            (module_name
+              (qid))))
+        (expr
+          (atom
+            (qid))))))
+  (function
+    (lhs
+      (atom
+        (qid)))
+    (rhs
+      (expr
+        (atom
+          (expr
+            (lambda
+              (lambda_clause
+                (atom
+                  (qid))
+                (expr
+                  (atom
+                    (qid)))))))
+        (atom
+          (qid))))))
+
+=============================================
+A lambda where block after another one closed
+=============================================
+
+record-value = record
+  { one = λ where
+      x → x
+  ; two = λ where
+      y → y
+  }
+
+---
+
+(source_file
+  (function
+    (lhs
+      (atom
+        (qid)))
+    (rhs
+      (expr
+        (atom
+          (record_assignments
+            (field_assignment
+              (field_name)
+              (expr
+                (lambda
+                  (lambda_clause
+                    (atom
+                      (qid))
+                    (expr
+                      (atom
+                        (qid)))))))
+            (field_assignment
+              (field_name)
+              (expr
+                (lambda
+                  (lambda_clause
+                    (atom
+                      (qid))
+                    (expr
+                      (atom
+                        (qid)))))))))))))
+
+================================
+Names resembling syntax keywords
+================================
+
+minus : (- : Set) → Set
+
+---
+
+(source_file
+  (function
+    (lhs
+      (function_name
+        (atom
+          (qid))))
+    (rhs
+      (expr
+        (typed_binding
+          (atom
+            (qid))
+          (expr
+            (atom
+              (SetN))))
+        (expr
+          (atom
+            (SetN)))))))
+
+=============================
+Fixity in renaming and levels
+=============================
+
+open M renaming (_+_ to infixl 6 _⊕_)
+infix -1.5 _∼_
+
+---
+
+(source_file
+  (open
+    (module_name
+      (qid))
+    (import_directive
+      (renaming
+        (id)
+        (integer)
+        (id))))
+  (infix
+    (integer)
+    (bid)))
+
+=======================
+Imports with directives
+=======================
+
+import M using (a; b)
+
+---
+
+(source_file
+  (import
+    (module_name
+      (qid)))
+  (import_directive
+    (id)
+    (id)))
+
+======================================================
+Anonymous data, erased names and the pattern directive
+======================================================
+
+data _ where
+data @0 D : Set where
+module @0 N where
+record R : Set where
+  no-eta-equality; pattern
+
+---
+
+(source_file
+  (data
+    (data_name))
+  (data
+    (attributes
+      (attribute
+        (qid)))
+    (data_name)
+    (expr
+      (atom
+        (SetN))))
+  (module
+    (attributes
+      (attribute
+        (qid)))
+    (module_name
+      (qid)))
+  (record
+    (record_name
+      (qid))
+    (expr
+      (atom
+        (SetN)))
+    (record_declarations_block
+      (record_eta)
+      (record_pattern))))

@@ -2,6 +2,7 @@
 
 ;; Constants
 (integer) @constant
+(literal) @constant
 
 ;; Variables and Symbols
 
@@ -46,6 +47,9 @@
   "Prop"
   "quote"
   "renaming"
+  "using"
+  "to"
+  "pattern"
   "open"
   "in"
   "hiding"

@@ -31,6 +31,14 @@ mise run format
 Change `grammar.js` and add a case under `test/corpus/` for every fix. Never rewrite published history: downstream
 pins commits by SHA.
 
+## Known limitations
+
+- Mixfix operators are not resolved: that needs the fixities of every imported module, so an application is a flat list
+  of atoms.
+- Literate Agda (`.lagda`, `.lagda.md`) is not parsed; extract the code blocks first.
+- As-patterns and `@0` or `@ω` annotations on lambda binders, `@rewrite` before `data` or `record`, and lambdas on the
+  left of a `syntax` declaration are errors.
+
 ## License
 
 [MIT](LICENSE), with the upstream authors' copyright retained.
