@@ -73,14 +73,13 @@ f = \ { a -> b
                 (lambda_clause_absurd (atom)))))))
 
 ==================
-Clauses in where (skipped: Agda 2.8.0 cannot parse this)
-:skip
+Clauses in where continued on deeper lines
 ==================
 f = \ where
       b -> c
-    ; ()
-    ; b -> c
-    ; b -> c
+        ; ()
+        ; b -> c
+        ; b -> c
 
 ---
 

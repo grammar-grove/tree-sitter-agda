@@ -131,6 +131,9 @@ bool tree_sitter_agda_external_scanner_scan(void *payload, TSLexer *lexer,
         return true;
     }
 
+    // A dedent can close several blocks at the same byte. Each scan must look past the newline to measure indentation
+    // without extending the closing block into the next declaration. Comments mark their own end. ~keep
+    lexer->mark_end(lexer);
     while (true) {
         assert(scanner->lex_state.size > 0);
         lexer->log(lexer, "!!! Enter loop with lex state len %u, top %-6s, layout can open? %d, can close? %d, lookahead=%d",
@@ -158,7 +161,13 @@ bool tree_sitter_agda_external_scanner_scan(void *payload, TSLexer *lexer,
                lexer->lookahead == '\v' || lexer->lookahead == '\r') {
             skip(lexer);
         }
-        lexer->mark_end(lexer);
+        // A virtual semicolon must consume the newline, so mark it here, before any lookahead for a comment. ~keep
+        uint32_t layout_column =
+            scanner->open_layout.size == 0 ? 0 : (*array_back(&scanner->open_layout) & INT32_MAX);
+        if (lst != LEX_STATE_BOL ||
+            (lexer->lookahead != '\n' && !lexer->eof(lexer) && lexer_get_column(lexer) >= layout_column)) {
+            lexer->mark_end(lexer);
+        }
 
         // we lookahead at most 2 char
         bool is_eof = lexer->eof(lexer);
@@ -373,35 +382,57 @@ bool tree_sitter_agda_external_scanner_scan(void *payload, TSLexer *lexer,
     return false;
 }
 
+// The serialized state has a fixed size, so it is packed: one byte per lexer state, and per layout a LEB128 varint of
+// its zigzag column difference from the previous one plus the confirmed flag (usually one byte). ~keep
+static bool write_varint(char *buffer, uint32_t *at, uint64_t value) {
+    do {
+        if (*at >= TREE_SITTER_SERIALIZATION_BUFFER_SIZE) {
+            return false;
+        }
+        buffer[(*at)++] = (char)((value & 0x7f) | (value > 0x7f ? 0x80 : 0));
+        value >>= 7;
+    } while (value > 0);
+    return true;
+}
+
+static bool read_varint(const char *buffer, uint32_t length, uint32_t *at, uint64_t *value) {
+    *value = 0;
+    for (unsigned shift = 0; shift < 64 && *at < length; shift += 7) {
+        uint8_t byte = (uint8_t)buffer[(*at)++];
+        *value |= (uint64_t)(byte & 0x7f) << shift;
+        if ((byte & 0x80) == 0) {
+            return true;
+        }
+    }
+    return false;
+}
+
 unsigned tree_sitter_agda_external_scanner_serialize(void *payload,
                                                      char *buffer) {
     Scanner *scanner = (Scanner *)payload;
-    assert(scanner->lex_state.size <= UINT32_MAX / array_elem_size(&scanner->lex_state));
-    uint32_t state_size = array_elem_size(&scanner->lex_state) * scanner->lex_state.size;
-    assert(scanner->open_layout.size <= UINT32_MAX / array_elem_size(&scanner->open_layout));
-    uint32_t layout_size = array_elem_size(&scanner->open_layout) * scanner->open_layout.size;
-
-    uint32_t total_size = 4 + 4 + state_size + layout_size + 1;
-    if (total_size <= state_size || total_size <= layout_size ||
-        total_size > TREE_SITTER_SERIALIZATION_BUFFER_SIZE) {
-        return 0;
-    }
-
     uint32_t len = 0;
 
-    memcpy(buffer + len, &scanner->lex_state.size, 4);
-    len += 4;
-    memcpy(buffer + len, &scanner->open_layout.size, 4);
-    len += 4;
-    memcpy(buffer + len, scanner->lex_state.contents, state_size);
-    len += state_size;
-    memcpy(buffer + len, scanner->open_layout.contents, layout_size);
-    len += layout_size;
+    buffer[len++] = scanner->cur_layout_confirmed;
+    if (!write_varint(buffer, &len, scanner->lex_state.size) ||
+        scanner->lex_state.size > TREE_SITTER_SERIALIZATION_BUFFER_SIZE - len) {
+        return 0;
+    }
+    for (uint32_t i = 0; i < scanner->lex_state.size; i++) {
+        buffer[len++] = (char)scanner->lex_state.contents[i];
+    }
 
-    buffer[len] = scanner->cur_layout_confirmed;
-    len += 1;
+    int64_t previous = 0;
+    for (uint32_t i = 0; i < scanner->open_layout.size; i++) {
+        uint32_t layout = scanner->open_layout.contents[i];
+        int64_t column = layout & ~LAYOUT_CONFIRMED_FLAG;
+        int64_t delta = column - previous;
+        previous = column;
+        uint64_t zigzag = delta < 0 ? ((uint64_t)-delta << 1) - 1 : (uint64_t)delta << 1;
+        if (!write_varint(buffer, &len, (zigzag << 1) | ((layout & LAYOUT_CONFIRMED_FLAG) != 0))) {
+            return 0;
+        }
+    }
 
-    assert(len == total_size);
     return len;
 }
 
@@ -417,32 +448,29 @@ void tree_sitter_agda_external_scanner_deserialize(void *payload,
                                                    const char *buffer,
                                                    unsigned length) {
     Scanner *scanner = (Scanner *)payload;
+    init_state(scanner);
     if (length == 0) {
+        return;
+    }
+
+    uint32_t len = 0;
+    scanner->cur_layout_confirmed = !!buffer[len++];
+    uint64_t state_cnt = 0;
+    if (!read_varint(buffer, length, &len, &state_cnt) || state_cnt > length - len) {
         init_state(scanner);
-    } else {
-        uint32_t state_cnt;
-        uint32_t layout_cnt;
+        return;
+    }
+    array_clear(&scanner->lex_state);
+    for (uint64_t i = 0; i < state_cnt; i++) {
+        array_push(&scanner->lex_state, (LexState)buffer[len++]);
+    }
 
-        uint32_t len = 0;
-        memcpy(&state_cnt, buffer + len, 4);
-        assert(state_cnt <= UINT32_MAX / array_elem_size(&scanner->lex_state));
-        len += 4;
-        memcpy(&layout_cnt, buffer + len, 4);
-        assert(layout_cnt <= UINT32_MAX / array_elem_size(&scanner->open_layout));
-        len += 4;
-
-        array_clear(&scanner->lex_state);
-        array_extend(&scanner->lex_state, state_cnt, (LexState*)(buffer + len));
-        len += array_elem_size(&scanner->lex_state) * state_cnt;
-
-        array_clear(&scanner->open_layout);
-        array_extend(&scanner->open_layout, layout_cnt, (uint32_t*)(buffer + len));
-        len += array_elem_size(&scanner->open_layout) * layout_cnt;
-
-        scanner->cur_layout_confirmed = !!buffer[len];
-        len += 1;
-
-        assert(length == len);
+    int64_t column = 0;
+    uint64_t value = 0;
+    while (len < length && read_varint(buffer, length, &len, &value)) {
+        uint64_t zigzag = value >> 1;
+        column += (zigzag & 1) ? -(int64_t)(zigzag >> 1) - 1 : (int64_t)(zigzag >> 1);
+        array_push(&scanner->open_layout, (uint32_t)column | ((value & 1) ? LAYOUT_CONFIRMED_FLAG : 0));
     }
 }
 

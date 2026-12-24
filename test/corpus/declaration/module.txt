@@ -93,3 +93,37 @@ open module Nat (A : Set) = Sort ⦃ … ⦄
     (module_macro
         (module_name (qid)) (typed_binding (atom (qid)) (expr (atom (SetN))))
         (module_application (module_name (qid)))))
+
+=====================
+Dedent from a nested block before a sibling
+=====================
+module Outer where
+  private
+    inside : Nat
+  sibling : Nat
+
+---------------------
+
+(source_file
+  (module
+    (module_name
+      (qid))
+    (private
+      (function
+        (lhs
+          (function_name
+            (atom
+              (qid))))
+        (rhs
+          (expr
+            (atom
+              (qid))))))
+    (function
+      (lhs
+        (function_name
+          (atom
+            (qid))))
+      (rhs
+        (expr
+          (atom
+            (qid)))))))
