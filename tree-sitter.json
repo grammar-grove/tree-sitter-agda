@@ -7,11 +7,12 @@
       "path": ".",
       "file-types": ["agda"],
       "injection-regex": "^agda$",
-      "highlights": ["queries/highlights.scm"]
+      "highlights": ["queries/highlights.scm"],
+      "tags": "queries/tags.scm"
     }
   ],
   "metadata": {
-    "version": "2.0.2",
+    "version": "2.1.0",
     "license": "MIT",
     "description": "Agda grammar for tree-sitter",
     "authors": [
