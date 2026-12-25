@@ -22,6 +22,10 @@
 ; Set
 (SetN) @type.builtin
 
+; Universes with a level suffix, such as `Set₁`, `Set0` and `Setω`.
+((qid) @type.builtin
+  (#match? @type.builtin "^(Set|Prop)([₀-₉]+|[0-9]+|ω([₀-₉]+|[0-9]+)?)$"))
+
 
 ;; Imports and Module Declarations
 

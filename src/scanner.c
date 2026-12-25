@@ -66,6 +66,15 @@ static inline bool can_delimit_agda_id(int32_t c) {
         c == ';' || c == '@' || c == '{' || c == '}';
 }
 
+// Consume `word` when the input continues with it and the word ends there.
+static bool at_keyword(TSLexer *lexer, const char *word) {
+    for (; *word; word++) {
+        if (lexer->lookahead != *word) return false;
+        advance(lexer);
+    }
+    return lexer->eof(lexer) || can_delimit_agda_id(lexer->lookahead);
+}
+
 static void nestedComment(TSLexer *lexer) {
     uint32_t depth = 1;
     while (!lexer->eof(lexer)) {
@@ -377,6 +386,14 @@ bool tree_sitter_agda_external_scanner_scan(void *payload, TSLexer *lexer,
                 lexer->result_symbol = VCLOSE;
                 return true;
             } else {
+                // No declaration or statement starts with `where`, so in the column of a `do` block it ends the
+                // block, as in `do` / `a` / `where`. ~keep
+                if (x == n && column_lookahead == 0 && valid_symbols[VCLOSE] && scanner->open_layout.size > 1 &&
+                    lexer->lookahead == 'w' && at_keyword(lexer, "where")) {
+                    (void) array_pop(&scanner->open_layout);
+                    lexer->result_symbol = VCLOSE;
+                    return true;
+                }
                 (void) array_pop(&scanner->lex_state);
                 if (x == n) {
                     lexer->result_symbol = VSEMI;

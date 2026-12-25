@@ -1,0 +1,125 @@
+==================
+where ends a do block in its column
+==================
+
+f = do
+  a
+  where
+    b : A
+
+---
+
+(source_file
+  (function
+    (lhs
+      (atom
+        (qid)))
+    (rhs
+      (expr
+        (do
+          (stmt
+            (atom
+              (qid))))))
+    (where
+      (function
+        (lhs
+          (function_name
+            (atom
+              (qid))))
+        (rhs
+          (expr
+            (atom
+              (qid))))))))
+
+==================
+two with abstractions in a row
+==================
+
+f x
+  with y ← g x
+  with refl ← eq
+  = y
+
+---
+
+(source_file
+  (function
+    (lhs
+      (atom
+        (qid))
+      (atom
+        (qid))
+      (with_expressions
+        (expr
+          (atom
+            (qid))
+          (atom
+            (qid))
+          (atom
+            (qid))
+          (atom
+            (qid))))
+      (with_expressions
+        (expr
+          (atom
+            (qid))
+          (atom
+            (qid))
+          (atom
+            (qid)))))
+    (rhs
+      (expr
+        (atom
+          (qid))))))
+
+==================
+a string that goes on to a line starting with a gap
+==================
+
+s = "one
+\   \two"
+
+---
+
+(source_file
+  (function
+    (lhs
+      (atom
+        (qid)))
+    (rhs
+      (expr
+        (atom
+          (literal))))))
+
+==================
+annotated and as-pattern lambda binders
+==================
+
+f = λ @0 x y@(suc n) → x
+
+---
+
+(source_file
+  (function
+    (lhs
+      (atom
+        (qid)))
+    (rhs
+      (expr
+        (lambda
+          (untyped_binding
+            (attributes
+              (attribute
+                (qid)))
+            (bid))
+          (untyped_binding
+            (id)
+            (atom
+              (expr
+                (atom
+                  (qid))
+                (atom
+                  (qid)))))
+          (expr
+            (atom
+              (qid))))))))

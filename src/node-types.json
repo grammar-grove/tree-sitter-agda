@@ -2677,6 +2677,10 @@
           "named": true
         },
         {
+          "type": "id",
+          "named": true
+        },
+        {
           "type": "lambda",
           "named": true
         },

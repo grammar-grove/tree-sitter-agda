@@ -559,28 +559,20 @@
           "value": "function_name"
         },
         {
-          "type": "CHOICE",
-          "members": [
-            {
-              "type": "SYMBOL",
-              "name": "rewrite_equations"
-            },
-            {
-              "type": "BLANK"
-            }
-          ]
-        },
-        {
-          "type": "CHOICE",
-          "members": [
-            {
-              "type": "SYMBOL",
-              "name": "with_expressions"
-            },
-            {
-              "type": "BLANK"
-            }
-          ]
+          "type": "REPEAT",
+          "content": {
+            "type": "CHOICE",
+            "members": [
+              {
+                "type": "SYMBOL",
+                "name": "rewrite_equations"
+              },
+              {
+                "type": "SYMBOL",
+                "name": "with_expressions"
+              }
+            ]
+          }
         }
       ]
     },
@@ -595,28 +587,20 @@
             "name": "_unnamed_with_exprs"
           },
           {
-            "type": "CHOICE",
-            "members": [
-              {
-                "type": "SYMBOL",
-                "name": "rewrite_equations"
-              },
-              {
-                "type": "BLANK"
-              }
-            ]
-          },
-          {
-            "type": "CHOICE",
-            "members": [
-              {
-                "type": "SYMBOL",
-                "name": "with_expressions"
-              },
-              {
-                "type": "BLANK"
-              }
-            ]
+            "type": "REPEAT",
+            "content": {
+              "type": "CHOICE",
+              "members": [
+                {
+                  "type": "SYMBOL",
+                  "name": "rewrite_equations"
+                },
+                {
+                  "type": "SYMBOL",
+                  "name": "with_expressions"
+                }
+              ]
+            }
           }
         ]
       }
@@ -3727,7 +3711,7 @@
           "type": "REPEAT",
           "content": {
             "type": "SYMBOL",
-            "name": "_typed_untyped_binding"
+            "name": "_lambda_binding"
           }
         },
         {
@@ -3735,7 +3719,7 @@
           "members": [
             {
               "type": "SYMBOL",
-              "name": "_typed_untyped_binding"
+              "name": "_lambda_binding"
             },
             {
               "type": "SEQ",
@@ -3788,6 +3772,67 @@
                   "value": "⦄"
                 }
               ]
+            }
+          ]
+        }
+      ]
+    },
+    "_lambda_binding": {
+      "type": "CHOICE",
+      "members": [
+        {
+          "type": "SYMBOL",
+          "name": "_typed_untyped_binding"
+        },
+        {
+          "type": "ALIAS",
+          "content": {
+            "type": "SYMBOL",
+            "name": "_annotated_binding"
+          },
+          "named": true,
+          "value": "untyped_binding"
+        }
+      ]
+    },
+    "_annotated_binding": {
+      "type": "CHOICE",
+      "members": [
+        {
+          "type": "SEQ",
+          "members": [
+            {
+              "type": "SYMBOL",
+              "name": "attributes"
+            },
+            {
+              "type": "SYMBOL",
+              "name": "bid"
+            }
+          ]
+        },
+        {
+          "type": "SEQ",
+          "members": [
+            {
+              "type": "SYMBOL",
+              "name": "id"
+            },
+            {
+              "type": "ALIAS",
+              "content": {
+                "type": "IMMEDIATE_TOKEN",
+                "content": {
+                  "type": "STRING",
+                  "value": "@"
+                }
+              },
+              "named": false,
+              "value": "@"
+            },
+            {
+              "type": "SYMBOL",
+              "name": "atom"
             }
           ]
         }
@@ -5436,7 +5481,7 @@
     },
     "string": {
       "type": "PATTERN",
-      "value": "\"(\\\\[\\s\\S]|[^\"\\\\\\n])*\""
+      "value": "\"(\\\\[\\s\\S]|[^\"\\\\\\n]|\\n[ \\t]*\\\\[ \\t]*\\\\)*\""
     },
     "literal": {
       "type": "CHOICE",
@@ -5451,7 +5496,7 @@
         },
         {
           "type": "PATTERN",
-          "value": "\"(\\\\[\\s\\S]|[^\"\\\\\\n])*\""
+          "value": "\"(\\\\[\\s\\S]|[^\"\\\\\\n]|\\n[ \\t]*\\\\[ \\t]*\\\\)*\""
         },
         {
           "type": "PATTERN",

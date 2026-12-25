@@ -36,8 +36,8 @@ pins commits by SHA.
 - Mixfix operators are not resolved: that needs the fixities of every imported module, so an application is a flat list
   of atoms.
 - Literate Agda (`.lagda`, `.lagda.md`) is not parsed; extract the code blocks first.
-- As-patterns and `@0` or `@ω` annotations on lambda binders, `@rewrite` before `data` or `record`, and lambdas on the
-  left of a `syntax` declaration are errors.
+- `@rewrite` before `record` is an error and before `data` is read as a function: attributes are only taken where
+  Agda's parser takes them, after the keyword.
 
 ## License
 

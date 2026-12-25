@@ -16,8 +16,9 @@ const PAREN = [["(", ")"]];
 // numbers and literals
 const integer = /\-?(0x[0-9a-fA-F]+|[0-9]+)/;
 const float = /\-?[0-9]+(\.[0-9]+([eE][-+]?[0-9]+)?|[eE][-+]?[0-9]+)/;
-// A backslash escapes anything, the newline opening a string gap included.
-const string = /"(\\[\s\S]|[^"\\\n])*"/;
+// A backslash escapes anything, the newline opening a string gap included. A string also goes on to a line that
+// starts with a gap, as in `\ \text`.
+const string = /"(\\[\s\S]|[^"\\\n]|\n[ \t]*\\[ \t]*\\)*"/;
 const char = /'([^'\\\n]|\\[^\n][^'\s]*)'/;
 
 module.exports = grammar({
@@ -153,8 +154,8 @@ module.exports = grammar({
 
     // LHS
     lhs_decl: ($) =>
-      seq(alias($._unnamed_with_exprs, $.function_name), optional($.rewrite_equations), optional($.with_expressions)),
-    lhs_defn: ($) => prec(1, seq($._unnamed_with_exprs, optional($.rewrite_equations), optional($.with_expressions))),
+      seq(alias($._unnamed_with_exprs, $.function_name), repeat(choice($.rewrite_equations, $.with_expressions))),
+    lhs_defn: ($) => prec(1, seq($._unnamed_with_exprs, repeat(choice($.rewrite_equations, $.with_expressions)))),
 
     // RHS
     rhs_decl: ($) => seq(":", $.expr),
@@ -614,9 +615,14 @@ module.exports = grammar({
     // LamBinds
     _lambda_bindings: ($) =>
       seq(
-        repeat($._typed_untyped_binding),
-        choice($._typed_untyped_binding, seq("(", ")"), seq("{", "}"), seq("{{", "}}"), seq("⦃", "⦄")),
+        repeat($._lambda_binding),
+        choice($._lambda_binding, seq("(", ")"), seq("{", "}"), seq("{{", "}}"), seq("⦃", "⦄")),
       ),
+
+    // `λ @0 x → ...` and `λ x@(suc n) → ...`, which a lambda allows and `∀` does not.
+    _lambda_binding: ($) => choice($._typed_untyped_binding, alias($._annotated_binding, $.untyped_binding)),
+
+    _annotated_binding: ($) => choice(seq($.attributes, $.bid), seq($.id, alias(token.immediate("@"), "@"), $.atom)),
 
     // ExtendedOrAbsurdLam
     lambda_extended_or_absurd: ($) =>
